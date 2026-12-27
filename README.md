@@ -1,31 +1,79 @@
-# Asistente local de WhatsApp con Ollama y Node.js
+# Asistente autónomo de WhatsApp con LLM local
 
-Este proyecto nació de una necesidad bastante concreta: me iba tres semanas de voluntariado a Perú sin conexión estable y quería dejar un bot corriendo en casa que respondiera a mis contactos de WhatsApp, tomara recados y me hiciera resúmenes sin depender de APIs de pago ni subir mis conversaciones a servidores externos, además de ser una buena oportunidad para aprender al respecto.
+Bot de WhatsApp construido en Node.js que corre de forma completamente local usando Ollama (Llama 3.1) para la generación de respuestas y PM2 para la gestión de procesos.
 
-Todo corre en local usando **Node.js**, **whatsapp-web.js** y **Ollama** (con Llama 3.1), gestionado con **PM2** para que aguante semanas encendido sin intervención humana. El modelo de lenguaje elegido era el que mi humilde ordenador podía correr sin complicaciónes, pero cambiarlo es bastante sencillo.
+Monté este proyecto por una necesidad práctica: iba a estar varias semanas incomunicado en un viaje de voluntariado y quería dejar un ordenador en casa contestando mensajes, tomando recados y resumiendo la actividad, sin depender de APIs de pago ni enviar conversaciones privadas a servidores externos.
 
-## Qué hace
+## Stack
 
-* **Respuestas en local:** Usa el endpoint `/api/chat` de Ollama para mantener conversaciones naturales y con contexto, sin costes por token.
-* **Agrupación de mensajes (Buffer):** Si alguien manda cuatro mensajes seguidos en lugar de uno solo, el bot espera 8 segundos antes de procesarlos todos juntos como un único bloque.
-* **Roles personalizados:** Lee un archivo `roles.json` local para adaptar el tono según quién escriba (familia, amigos, contactos generales).
-* **Memoria por contacto:** Guarda las últimas interacciones de cada chat en `perfiles.json` para no perder el hilo.
-* **Comandos de control:**
-  * `!informe`: Lee la bandeja de mensajes acumulados (`bandeja.json`), genera un resumen estructurado con la IA y lo guarda en un log.
-  * `!pausa` / `!continua`: Máquina de estados persistente en disco (`estado.json`) para silenciar o reactivar las respuestas del bot incluso si el servidor se reinicia.
+- **Runtime:** Node.js
+- **Cliente de WhatsApp:** `whatsapp-web.js` (con persistencia de sesión mediante `LocalAuth`)
+- **Inferencia IA:** Ollama en local ejecutando `llama3.1` a través del endpoint `/api/chat`
+- **Gestión de procesos:** PM2 (`ecosystem.config.js`)
 
-## Decisiones técnicas (para que no se caiga)
+## Decisiones técnicas y funcionamiento
 
-Dejar un bot corriendo en un ordenador doméstico durante semanas da problemas que no se ven en pruebas de cinco minutos. Para evitarlos, añadí varias capas de control:
+Más allá de conectar WhatsApp con un modelo de lenguaje, gran parte del trabajo fue hacer que el sistema aguantara semanas encendido sin intervención humana:
 
-* **Arranque retardado (30s):** Evita condiciones de carrera (*race conditions*) tras un reinicio o corte de luz, dando margen a que el Wi-Fi y Ollama levanten antes de inicializar Chromium.
-* **Gestión de procesos con PM2:** El archivo `ecosystem.config.js` reinicia el bot automáticamente si supera los 500 MB de RAM (típico de Chromium) y programa reinicios preventivos tres veces al día.
-* **Watchdog:** Si la sesión de WhatsApp muere o hay una excepción no controlada, el proceso fuerza su propia salida (`process.exit(1)`) para que PM2 lo levante limpio al instante.
-* **Privacidad:** Tanto la sesión criptográfica (`.wwebjs_auth`) como los historiales y el `roles.json` están bloqueados en el `.gitignore`.
+- **Agrupación de mensajes (debouncing):** La gente suele escribir en ráfagas de varios mensajes seguidos. El bot acumula los mensajes entrantes por usuario durante 8 segundos antes de procesarlos en un solo bloque y llamar al modelo.
+- **Memoria y roles por contacto:** Mantiene un historial reciente por chat (`perfiles.json`) para no perder el hilo y carga un diccionario externo (`roles.json`) que ajusta el tono y las instrucciones del sistema según quién escriba.
+- **Arranque retardado (anti-race condition):** En las pruebas de reinicio tras un corte de luz, PM2 levantaba el script antes de que el Wi-Fi o Ollama estuvieran listos, dejando a Chromium colgado. Se añadió un margen de 30 segundos antes de ejecutar `client.initialize()`.
+- **Control de estado persistente:** Los comandos `!pausa` y `!continua` guardan el estado en disco (`estado.json`) en lugar de en RAM. Así, si PM2 reinicia el proceso de madrugada, el bot no se reactiva solo sin permiso.
+- **Resúmenes bajo demanda:** El comando `!informe` lee los mensajes acumulados en `bandeja.json`, genera un resumen estructurado con Llama 3.1, lo guarda en `historial_informes.txt` y vacía la bandeja.
+- **Estabilidad en producción:** Configurado en PM2 con reinicio automático si supera los 500 MB de RAM y reinicios programados cada 8 horas (`cron_restart`) para evitar fugas de memoria de Chromium.
 
-## Requisitos
+## Instalación y uso
 
-* Node.js (v18 o superior)
-* [Ollama](https://ollama.com/) instalado en local con el modelo descargado:
+### Requisitos previos
+- Node.js instalado
+- [Ollama](https://ollama.com/) instalado y corriendo en local con el modelo descargado:
   ```bash
   ollama pull llama3.1
+  ```
+- PM2 instalado de forma global (opcional, recomendado para ejecución continua):
+  ```bash
+  npm install -g pm2
+  ```
+
+### Configuración
+
+1. Clona el repositorio e instala las dependencias:
+   ```bash
+   git clone https://github.com/TU_USUARIO/TU_REPO.git
+   cd TU_REPO
+   npm install
+   ```
+
+2. Crea tu archivo de roles a partir de la plantilla de ejemplo:
+   ```bash
+   cp roles.example.json roles.json
+   ```
+   Edita `roles.json` con los nombres de tus contactos y las instrucciones que quieras darle al modelo para cada uno. Este archivo está incluido en `.gitignore` junto con las sesiones y el historial para evitar fugas de datos privados.
+
+3. Arranca el bot con PM2:
+   ```bash
+   pm2 start ecosystem.config.js
+   ```
+
+4. Abre los logs para escanear el código QR con tu móvil (solo la primera vez):
+   ```bash
+   pm2 logs secretario-whatsapp
+   ```
+
+## Comandos disponibles
+
+- `!pausa`: Detiene el envío de respuestas automáticas (sigue permitiendo pedir informes).
+- `!continua`: Reactiva el bot.
+- `!informe`: Genera un resumen de los mensajes recibidos desde el último informe y limpia la bandeja.
+
+## Notas y limitaciones conocidas
+
+- `whatsapp-web.js` depende de una sesión vinculada de WhatsApp Web. Por política de Meta, el teléfono principal debe conectarse a internet al menos una vez cada 14 días para que la sesión no caduque.
+- Si se despliega en Windows para funcionar sin supervisión, hay que desactivar la suspensión del equipo y configurar inicio de sesión automático para que PM2 y Ollama arranquen tras un reinicio.
+
+## Próximos pasos
+
+La versión actual es funcional para uso personal. De cara a evolucionar el proyecto hacia un uso comercial (por ejemplo, atención al cliente y reservas para pequeños negocios), los siguientes pasos previstos son:
+- Migrar de `whatsapp-web.js` a la API oficial de WhatsApp Business para evitar bloqueos y la dependencia del móvil.
+- Conectar la API de Google Calendar para consultar disponibilidad y agendar citas de forma automática.
+- Desplegar el servicio en un VPS con Docker.
