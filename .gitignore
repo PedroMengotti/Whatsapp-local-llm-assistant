@@ -1,0 +1,14 @@
+# Dependencias de Node
+node_modules/
+
+# Sesión de WhatsApp (CRÍTICO)
+.wwebjs_auth/
+.wwebjs_cache/
+
+# Datos privados, historial y configuración personal
+roles.json
+perfiles.json
+bandeja.json
+estado.json
+historial_informes.txt
+.env
